@@ -132,8 +132,12 @@ export function parseInfoLine(line: string): EngineLine | null {
 }
 
 export function engineUrl(): string {
-  const base = import.meta.env.BASE_URL || '/';
-  return `${base.endsWith('/') ? base : base + '/'}stockfish/stockfish-19-lite-single.js`;
+  const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || './';
+  const rel = `${base.endsWith('/') ? base : base + '/'}stockfish/stockfish-19-lite-single.js`;
+  if (typeof document !== 'undefined' && document.baseURI) {
+    return new URL(rel, document.baseURI).href;
+  }
+  return rel;
 }
 
 export class StockfishEngine {
