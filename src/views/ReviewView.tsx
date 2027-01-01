@@ -4,6 +4,7 @@ import {
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  ChevronsRight,
   ExternalLink,
   Eye,
   EyeOff,
@@ -44,6 +45,14 @@ import { navigate, useAnalysisQueue, useApp } from '../state/AppContext.tsx';
 import type { Classification, GameAnalysis, MoveAnalysis, PositionEval, StoredGame } from '../types.ts';
 
 const RETRY_CLASSES: Classification[] = ['miss', 'blunder', 'mistake'];
+const KEY_MOVE_CLASSES = new Set<Classification>(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
+
+function isKeyMove(m: MoveAnalysis, idx: number, all: MoveAnalysis[]): boolean {
+  if (KEY_MOVE_CLASSES.has(m.classification)) return true;
+  if (m.classification === 'book' && all[idx + 1]?.classification !== 'book') return true;
+  if (idx === all.length - 1) return true;
+  return false;
+}
 
 interface Preview {
   steps: { fen: string; uci: string; san: string }[];
@@ -149,7 +158,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
       setPreview(null);
       setRetry(null);
       setPly((prev) => {
-        if (withSound && app.settings.sound && next === prev + 1 && next > 0) {
+        if (withSound && app.settings.sound && next !== prev && next > 0) {
           playSound(soundForSan(parsed.moves[next - 1].san, next === parsed.moves.length));
         }
         return next;
@@ -170,14 +179,36 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     [preview, stepPreview, goTo, ply],
   );
 
+  const nextKeyPly = useMemo(() => {
+    if (!moves.length) return Math.min(totalPlies, ply + 1);
+    for (let i = 0; i < moves.length; i++) {
+      if (moves[i].ply > ply && isKeyMove(moves[i], i, moves)) return moves[i].ply;
+    }
+    return totalPlies;
+  }, [moves, ply, totalPlies]);
+
+  const goNextKeyMove = useCallback(() => {
+    if (preview) {
+      stepPreview(1);
+      return;
+    }
+    if (!moves.length) {
+      step(1);
+      return;
+    }
+    goTo(nextKeyPly, true);
+  }, [preview, stepPreview, moves.length, step, goTo, nextKeyPly]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight' && e.shiftKey) goNextKeyMove();
       else if (e.key === 'ArrowRight') step(1);
-      else if (e.key === 'Home' || e.key === 'ArrowUp') goTo(0);
-      else if (e.key === 'End' || e.key === 'ArrowDown') goTo(totalPlies);
+      else if (e.key === ' ' && t?.tagName !== 'BUTTON' && t?.tagName !== 'A') goNextKeyMove();
+      else if (e.key === 'Home' || e.key === 'ArrowUp') goTo(0, false);
+      else if (e.key === 'End' || e.key === 'ArrowDown') goTo(totalPlies, false);
       else if (e.key === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
       else if (e.key === 'Escape') {
         setPreview(null);
@@ -187,7 +218,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [step, goTo, totalPlies]);
+  }, [step, goNextKeyMove, goTo, totalPlies]);
 
   // ---- Best-line preview autoplay --------------------------------------
   useEffect(() => {
@@ -409,7 +440,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     <div className={`flex w-full items-center justify-between gap-2 ${compact ? '' : 'max-w-[640px]'}`}>
       <div className="flex shrink-0 items-center">
         <button
-          className="icon-btn min-w-[38px] sm:min-w-[42px]"
+          className="icon-btn min-w-[36px] sm:min-w-[40px]"
           onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
           title="Flip board (F)"
           aria-label="Flip board"
@@ -417,7 +448,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
           <FlipVertical2 size={18} />
         </button>
         <button
-          className="icon-btn min-w-[38px] sm:min-w-[42px]"
+          className="icon-btn min-w-[36px] sm:min-w-[40px]"
           onClick={() => app.updateSettings({ sound: !app.settings.sound })}
           title={app.settings.sound ? 'Mute sounds' : 'Enable sounds'}
           aria-label="Toggle sound"
@@ -425,7 +456,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
           {app.settings.sound ? <Volume2 size={18} /> : <VolumeX size={18} />}
         </button>
         <button
-          className={`icon-btn min-w-[38px] sm:min-w-[42px] ${app.settings.showThreats ? 'text-cls-blunder' : ''}`}
+          className={`icon-btn min-w-[36px] sm:min-w-[40px] ${app.settings.showThreats ? 'text-cls-blunder' : ''}`}
           onClick={() => app.updateSettings({ showThreats: !app.settings.showThreats })}
           title="Show opponent threats / best reply"
           aria-label="Toggle threats"
@@ -433,43 +464,52 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
           {app.settings.showThreats ? <Eye size={18} /> : <EyeOff size={18} />}
         </button>
       </div>
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-1.5">
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
         <button
-          className="icon-btn hidden min-w-[36px] min-[350px]:inline-flex sm:min-w-[40px]"
-          onClick={() => (preview ? stepPreview(-99) : goTo(0))}
+          className="icon-btn hidden min-w-[36px] min-[430px]:inline-flex sm:min-w-[38px]"
+          onClick={() => (preview ? stepPreview(-99) : goTo(0, false))}
           disabled={atStart}
           aria-label="First move"
-          title="First (Home)"
+          title="First move (Home)"
         >
           <ChevronFirst size={20} />
         </button>
         <button
-          className="icon-btn h-12 min-w-[44px] rounded-xl bg-ink-800 ring-1 ring-ink-700 hover:bg-ink-700 sm:min-w-[48px]"
+          className="icon-btn h-11 min-w-[40px] rounded-xl bg-ink-800 ring-1 ring-ink-700 hover:bg-ink-700 sm:h-12 sm:min-w-[44px]"
           onClick={() => step(-1)}
           disabled={atStart}
           aria-label="Previous move"
-          title="Previous (←)"
+          title="Previous single move (←)"
         >
-          <ChevronLeft size={26} />
+          <ChevronLeft size={23} />
         </button>
         <button
-          className="btn btn-primary h-12 max-w-[11.5rem] min-w-[5rem] flex-1 gap-1 rounded-xl px-4 text-base font-extrabold shadow-sm min-[375px]:min-w-[6.75rem] sm:min-w-[8.5rem] sm:px-6"
+          className="icon-btn h-11 min-w-[40px] rounded-xl bg-ink-800 ring-1 ring-ink-700 hover:bg-ink-700 sm:h-12 sm:min-w-[44px]"
           onClick={() => step(1)}
           disabled={atEnd}
-          aria-label="Next move"
-          title="Next (→)"
+          aria-label="Next single move"
+          title="Next single move (→)"
         >
-          <span>Next</span>
-          <ChevronRight size={24} strokeWidth={2.75} className="-mr-1" />
+          <ChevronRight size={23} />
         </button>
         <button
-          className="icon-btn hidden min-w-[36px] min-[350px]:inline-flex sm:min-w-[40px]"
-          onClick={() => (preview ? stepPreview(99) : goTo(totalPlies))}
+          className="icon-btn hidden min-w-[36px] min-[480px]:inline-flex sm:min-w-[38px]"
+          onClick={() => (preview ? stepPreview(99) : goTo(totalPlies, false))}
           disabled={atEnd}
           aria-label="Last move"
-          title="Last (End)"
+          title="Last move (End)"
         >
           <ChevronLast size={20} />
+        </button>
+        <button
+          className="btn btn-primary h-12 max-w-[10.5rem] min-w-[5.25rem] flex-1 gap-1 rounded-xl px-3.5 text-base font-extrabold shadow-sm min-[375px]:min-w-[6.5rem] sm:min-w-[8rem] sm:px-5"
+          onClick={goNextKeyMove}
+          disabled={atEnd}
+          aria-label="Next key move"
+          title={moves.length && !preview ? 'Next key move (Space / Shift+→)' : 'Next move'}
+        >
+          <span>Next</span>
+          <ChevronsRight size={22} strokeWidth={2.75} className="-mr-1" />
         </button>
       </div>
     </div>
@@ -592,7 +632,8 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
                     Opening: <span className="font-semibold text-slate-100">{analysis.opening.eco} · {analysis.opening.name}</span>.{' '}
                   </>
                 ) : null}
-                Step through the game with the arrows{layout.isPhone ? ', or swipe the board' : ' or ← → keys'}. Tap the graph to jump to any moment.
+                Tap <span className="font-semibold text-accent">Next</span> to jump through key moments, use <span className="font-semibold text-slate-200">&lt; &gt;</span>
+                {layout.isPhone ? ' or swipe the board' : ' (or ← →)'} for single moves, or tap the graph.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button className="btn btn-ghost" onClick={showBestLine}>
