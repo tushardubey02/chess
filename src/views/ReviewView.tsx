@@ -402,41 +402,74 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
   };
 
   // ---- Pieces of UI --------------------------------------------------------
+  const atStart = preview ? preview.index <= -1 : ply <= 0;
+  const atEnd = preview ? preview.index >= preview.steps.length - 1 : ply >= totalPlies;
+
   const controls = (compact = false) => (
-    <div className={`flex w-full items-center justify-between gap-1 ${compact ? '' : 'max-w-[640px]'}`}>
-      <div className="flex items-center">
-        <button className="icon-btn" onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))} title="Flip board (F)" aria-label="Flip board">
-          <FlipVertical2 size={19} />
+    <div className={`flex w-full items-center justify-between gap-2 ${compact ? '' : 'max-w-[640px]'}`}>
+      <div className="flex shrink-0 items-center">
+        <button
+          className="icon-btn min-w-[38px] sm:min-w-[42px]"
+          onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+          title="Flip board (F)"
+          aria-label="Flip board"
+        >
+          <FlipVertical2 size={18} />
         </button>
         <button
-          className="icon-btn"
+          className="icon-btn min-w-[38px] sm:min-w-[42px]"
           onClick={() => app.updateSettings({ sound: !app.settings.sound })}
           title={app.settings.sound ? 'Mute sounds' : 'Enable sounds'}
           aria-label="Toggle sound"
         >
-          {app.settings.sound ? <Volume2 size={19} /> : <VolumeX size={19} />}
+          {app.settings.sound ? <Volume2 size={18} /> : <VolumeX size={18} />}
         </button>
         <button
-          className={`icon-btn ${app.settings.showThreats ? 'text-cls-blunder' : ''}`}
+          className={`icon-btn min-w-[38px] sm:min-w-[42px] ${app.settings.showThreats ? 'text-cls-blunder' : ''}`}
           onClick={() => app.updateSettings({ showThreats: !app.settings.showThreats })}
           title="Show opponent threats / best reply"
           aria-label="Toggle threats"
         >
-          {app.settings.showThreats ? <Eye size={19} /> : <EyeOff size={19} />}
+          {app.settings.showThreats ? <Eye size={18} /> : <EyeOff size={18} />}
         </button>
       </div>
-      <div className="flex items-center">
-        <button className="icon-btn" onClick={() => (preview ? stepPreview(-99) : goTo(0))} aria-label="First move" title="First (Home)">
-          <ChevronFirst size={22} />
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-1.5">
+        <button
+          className="icon-btn hidden min-w-[36px] min-[350px]:inline-flex sm:min-w-[40px]"
+          onClick={() => (preview ? stepPreview(-99) : goTo(0))}
+          disabled={atStart}
+          aria-label="First move"
+          title="First (Home)"
+        >
+          <ChevronFirst size={20} />
         </button>
-        <button className="icon-btn" onClick={() => step(-1)} aria-label="Previous move" title="Previous (←)">
+        <button
+          className="icon-btn h-12 min-w-[44px] rounded-xl bg-ink-800 ring-1 ring-ink-700 hover:bg-ink-700 sm:min-w-[48px]"
+          onClick={() => step(-1)}
+          disabled={atStart}
+          aria-label="Previous move"
+          title="Previous (←)"
+        >
           <ChevronLeft size={26} />
         </button>
-        <button className="icon-btn" onClick={() => step(1)} aria-label="Next move" title="Next (→)">
-          <ChevronRight size={26} />
+        <button
+          className="btn btn-primary h-12 max-w-[11.5rem] min-w-[5rem] flex-1 gap-1 rounded-xl px-4 text-base font-extrabold shadow-sm min-[375px]:min-w-[6.75rem] sm:min-w-[8.5rem] sm:px-6"
+          onClick={() => step(1)}
+          disabled={atEnd}
+          aria-label="Next move"
+          title="Next (→)"
+        >
+          <span>Next</span>
+          <ChevronRight size={24} strokeWidth={2.75} className="-mr-1" />
         </button>
-        <button className="icon-btn" onClick={() => (preview ? stepPreview(99) : goTo(totalPlies))} aria-label="Last move" title="Last (End)">
-          <ChevronLast size={22} />
+        <button
+          className="icon-btn hidden min-w-[36px] min-[350px]:inline-flex sm:min-w-[40px]"
+          onClick={() => (preview ? stepPreview(99) : goTo(totalPlies))}
+          disabled={atEnd}
+          aria-label="Last move"
+          title="Last (End)"
+        >
+          <ChevronLast size={20} />
         </button>
       </div>
     </div>
@@ -658,7 +691,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
   const showGraphInBoardCol = !layout.isLandscapePhone;
 
   return (
-    <div className={`flex flex-col gap-3 ${layout.bottomControls ? 'pb-[calc(64px+var(--sab))]' : layout.isLandscapePhone ? 'pb-1' : 'pb-4'}`}>
+    <div className={`flex flex-col gap-3 ${layout.bottomControls ? 'pb-[calc(72px+var(--sab))]' : layout.isLandscapePhone ? 'pb-1' : 'pb-4'}`}>
       {!layout.isLandscapePhone && header}
       <div className="review-grid">
         <div className="review-board-col">
@@ -746,15 +779,8 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
       </div>
 
       {layout.bottomControls && (
-        <div className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ink-700 bg-ink-900/95 px-2 backdrop-blur">
-          <div className="mx-auto flex h-16 max-w-lg items-center">
-            {currentMove && !preview && !retry ? (
-              <span className="mr-1 shrink-0">
-                <ClassIcon cls={currentMove.classification} size={22} />
-              </span>
-            ) : null}
-            {controls(true)}
-          </div>
+        <div className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-ink-700 bg-ink-900/95 px-2.5 backdrop-blur">
+          <div className="mx-auto flex h-[68px] max-w-lg items-center">{controls(true)}</div>
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, Crown, Home, Microscope } from 'lucide-react';
+import { BarChart3, BookOpen, Home, Microscope } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { routeHref, useAnalysisQueue, useApp, type Route } from '../state/AppContext.tsx';
 
@@ -23,9 +23,7 @@ export function AppShell({ route, children, lastReviewId }: { route: Route; chil
       <header className="safe-top sticky top-0 z-40 border-b border-ink-700/80 bg-ink-900/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-3 px-3 sm:px-5">
           <a href="#/" className="flex items-center gap-2 font-extrabold tracking-tight text-slate-100">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-ink-950">
-              <Crown size={18} strokeWidth={2.5} />
-            </span>
+            <img src="./apple-touch-icon.png" alt="" className="h-8 w-8 rounded-lg object-cover ring-1 ring-ink-600" />
             <span className="hidden min-[380px]:inline">Chess Coach</span>
           </a>
           <nav className="ml-4 hidden items-center gap-1 md:flex">
