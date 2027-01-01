@@ -84,6 +84,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [retry, setRetry] = useState<RetryState | null>(null);
+  const [walk, setWalk] = useState<{ target: number; stepMs: number } | null>(null);
   const [tab, setTab] = useState<PanelTab>('coach');
   const [depthChoice, setDepthChoice] = useState(app.settings.depth);
   const retryAbort = useRef<AbortController | null>(null);
@@ -99,6 +100,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     setLoadError(null);
     setPreview(null);
     setRetry(null);
+    setWalk(null);
     (async () => {
       const cached = await analysesDb.get(id);
       const g = cached ? { meta: cached.meta, pgn: cached.pgn } : await app.findGame(id);
@@ -150,11 +152,14 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
 
   const baseFen = parsed ? (ply === 0 ? parsed.initialFen : parsed.moves[ply - 1].after) : 'start';
 
+  const isWalking = walk !== null && ply < walk.target;
+
   // ---- Navigation ---------------------------------------------------------
   const goTo = useCallback(
     (p: number, withSound = true) => {
       if (!parsed) return;
       const next = Math.max(0, Math.min(parsed.moves.length, p));
+      setWalk(null);
       setPreview(null);
       setRetry(null);
       setPly((prev) => {
@@ -192,12 +197,54 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
       stepPreview(1);
       return;
     }
-    if (!moves.length) {
+    // Tapping Next again while already walking finishes the skip immediately without overshooting.
+    if (walk && ply < walk.target) {
+      goTo(walk.target, true);
+      return;
+    }
+    if (!parsed || !moves.length) {
       step(1);
       return;
     }
-    goTo(nextKeyPly, true);
-  }, [preview, stepPreview, moves.length, step, goTo, nextKeyPly]);
+    const target = nextKeyPly;
+    if (target <= ply) return;
+    const dist = target - ply;
+    if (dist === 1) {
+      goTo(target, true);
+      return;
+    }
+    const stepMs = Math.max(125, Math.min(230, Math.round(2400 / dist)));
+    setPreview(null);
+    setRetry(null);
+    setWalk({ target, stepMs });
+    setPly((prev) => {
+      const next = Math.min(parsed.moves.length, prev + 1);
+      if (app.settings.sound && next > prev) {
+        playSound(soundForSan(parsed.moves[next - 1].san, next === parsed.moves.length));
+      }
+      return next;
+    });
+  }, [preview, stepPreview, walk, ply, goTo, parsed, moves.length, step, nextKeyPly, app.settings.sound]);
+
+  // Step through intermediate moves sequentially until arriving at walk.target.
+  useEffect(() => {
+    if (!walk || !parsed) return;
+    if (ply >= walk.target) {
+      setWalk(null);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setPly((prev) => {
+        if (prev >= walk.target) return prev;
+        const next = Math.min(parsed.moves.length, prev + 1);
+        if (app.settings.sound && next > prev) {
+          playSound(soundForSan(parsed.moves[next - 1].san, next === parsed.moves.length));
+        }
+        return next;
+      });
+    }, walk.stepMs);
+    return () => window.clearTimeout(t);
+  }, [walk, ply, parsed, app.settings.sound]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -211,6 +258,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
       else if (e.key === 'End' || e.key === 'ArrowDown') goTo(totalPlies, false);
       else if (e.key === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
       else if (e.key === 'Escape') {
+        setWalk(null);
         setPreview(null);
         setRetry(null);
       } else return;
@@ -251,6 +299,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     }
     const steps = pvFens(startFen, pv, 10);
     if (!steps.length) return;
+    setWalk(null);
     setRetry(null);
     setPreview({ steps, startFen, index: -1, playing: true, title });
   };
@@ -265,6 +314,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
     const m = moves[moveIndex];
     if (!m) return;
     retryAbort.current?.abort();
+    setWalk(null);
     setPreview(null);
     setPly(m.ply - 1);
     setOrientation(m.color === 'w' ? 'white' : 'black');
@@ -317,8 +367,8 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
   let boardFen = baseFen;
   let arrows: BoardArrow[] = [];
   let lastMove: { from: string; to: string } | null = rawMove ? { from: rawMove.from, to: rawMove.to } : null;
-  let badge: { square: string; cls: Classification } | null = currentMove ? { square: currentMove.to, cls: currentMove.classification } : null;
-  let lastMoveColor = currentMove ? `${CLASS_META[currentMove.classification].color}80` : undefined;
+  let badge: { square: string; cls: Classification } | null = !isWalking && currentMove ? { square: currentMove.to, cls: currentMove.classification } : null;
+  let lastMoveColor = !isWalking && currentMove ? `${CLASS_META[currentMove.classification].color}80` : undefined;
   let movableColor: 'w' | 'b' | null = null;
 
   if (preview) {
@@ -346,7 +396,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
       const mv = uciToMove(retry.result.reply.uci);
       arrows = [{ from: mv.from, to: mv.to, color: ARROW_COLORS.threat }];
     }
-  } else if (analysis) {
+  } else if (analysis && !isWalking) {
     if (app.settings.showArrows && currentMove?.bestUci && !['best', 'book', 'brilliant', 'great'].includes(currentMove.classification)) {
       const mv = uciToMove(currentMove.bestUci);
       arrows.push({ from: mv.from, to: mv.to, color: ARROW_COLORS.best });
@@ -762,6 +812,7 @@ export function ReviewView({ id, initialPly }: { id: string; initialPly?: number
                   movableColor={movableColor}
                   onMove={onRetryMove}
                   onSwipe={(d) => step(d === 'next' ? 1 : -1)}
+                  animationMs={isWalking && walk ? Math.min(165, Math.round(walk.stepMs * 0.72)) : 180}
                 />
               </div>
             </div>
