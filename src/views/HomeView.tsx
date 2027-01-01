@@ -118,10 +118,35 @@ export function HomeView() {
                 <Microscope size={16} /> Analyze {Math.min(10, unanalyzedCount)} for insights
               </button>
             )}
-            <button className="icon-btn" onClick={() => app.connect(app.username, true)} title="Refresh from Chess.com" aria-label="Refresh">
+            <button
+              className="icon-btn"
+              onClick={() => void app.connect(app.username, true)}
+              disabled={app.loadingGames}
+              title="Refresh from Chess.com"
+              aria-label="Refresh"
+            >
               <RefreshCw size={18} className={app.loadingGames ? 'animate-spin' : ''} />
             </button>
           </div>
+
+          {app.refreshInfo && !app.loadingGames && (
+            <p className="rounded-xl bg-ink-800/80 px-3 py-2 text-xs text-slate-300 ring-1 ring-ink-700">
+              {app.refreshInfo.newCount > 0 ? (
+                <>
+                  Loaded <span className="font-semibold text-accent">{app.refreshInfo.newCount}</span> new game{app.refreshInfo.newCount > 1 ? 's' : ''} from Chess.com.
+                </>
+              ) : (
+                <>
+                  Checked Chess.com at {new Date(app.refreshInfo.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — no newer games published yet.
+                  Chess.com’s public API CDN can take a few minutes to publish a just-finished match (or tap{' '}
+                  <button type="button" className="font-semibold text-accent underline" onClick={() => setPgnOpen(true)}>
+                    Paste PGN
+                  </button>{' '}
+                  for instant review).
+                </>
+              )}
+            </p>
+          )}
 
           <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
             {(['all', 'rapid', 'blitz', 'bullet', 'daily'] as const).map((t) => {

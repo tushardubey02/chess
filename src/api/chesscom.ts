@@ -15,8 +15,8 @@ import { nameFromEcoUrl } from '../lib/openingBook.ts';
 
 const BASE = 'https://api.chess.com/pub';
 const USER_AGENT = 'ChessAnalyzerCoach/1.0 (client-side game review; https://github.com/tushardubey02/chess)';
-const CURRENT_MONTH_TTL = 10 * 60 * 1000;
-const PROFILE_TTL = 5 * 60 * 1000;
+const CURRENT_MONTH_TTL = 60 * 1000;
+const PROFILE_TTL = 2 * 60 * 1000;
 
 export class ChessComError extends Error {
   status: number;
@@ -36,7 +36,7 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(path: string, opts: { signal?: AbortSignal; noCache?: boolean } = {}): Promise<T> {
   return serialize(async () => {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (typeof window === 'undefined') headers['User-Agent'] = USER_AGENT;
@@ -44,7 +44,11 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     for (;;) {
       let res: Response;
       try {
-        res = await fetch(`${BASE}${path}`, { headers, signal });
+        res = await fetch(`${BASE}${path}`, {
+          headers,
+          signal: opts.signal,
+          cache: opts.noCache ? 'no-store' : 'default',
+        });
       } catch (e) {
         if ((e as Error).name === 'AbortError') throw e;
         if (attempt++ < 2) {
@@ -108,7 +112,7 @@ export interface RawGame {
 export async function fetchProfile(username: string, force = false): Promise<ChessComProfile> {
   const u = username.trim().toLowerCase();
   return cached(`profile:${u}`, PROFILE_TTL, async () => {
-    const raw = await getJson<Record<string, unknown>>(`/player/${encodeURIComponent(u)}`);
+    const raw = await getJson<Record<string, unknown>>(`/player/${encodeURIComponent(u)}`, { noCache: force });
     return {
       username: String(raw.username ?? u),
       name: raw.name as string | undefined,
@@ -130,6 +134,7 @@ export async function fetchStats(username: string, force = false): Promise<Chess
   return cached(`stats:${u}`, PROFILE_TTL, async () => {
     const raw = await getJson<Record<string, { last?: { rating: number }; best?: { rating: number }; record?: { win: number; loss: number; draw: number } }>>(
       `/player/${encodeURIComponent(u)}/stats`,
+      { noCache: force },
     );
     const pick = (k: string): RatingRecord | undefined => {
       const s = raw[k];
@@ -152,27 +157,49 @@ export async function fetchStats(username: string, force = false): Promise<Chess
   }, force);
 }
 
-export async function fetchArchiveList(username: string, force = false): Promise<string[]> {
-  const u = username.trim().toLowerCase();
-  return cached(`archives:${u}`, CURRENT_MONTH_TTL, async () => {
-    const raw = await getJson<{ archives: string[] }>(`/player/${encodeURIComponent(u)}/games/archives`);
-    return raw.archives ?? [];
-  }, force);
+function currentUtcMonthUrl(usernameLower: string): string {
+  const now = new Date();
+  const yyyy = now.getUTCFullYear();
+  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
+  return `${BASE}/player/${encodeURIComponent(usernameLower)}/games/${yyyy}/${mm}`;
 }
 
-function isCurrentMonth(url: string): boolean {
+export async function fetchArchiveList(username: string, force = false): Promise<string[]> {
+  const u = username.trim().toLowerCase();
+  const list = await cached(`archives:${u}`, CURRENT_MONTH_TTL, async () => {
+    const raw = await getJson<{ archives: string[] }>(`/player/${encodeURIComponent(u)}/games/archives`, { noCache: force });
+    return raw.archives ?? [];
+  }, force);
+  // Chess.com caches /games/archives on Cloudflare for up to 12 hours, so on the 1st of a
+  // new month it often omits the current month even when /games/YYYY/MM already has games.
+  const curUrl = currentUtcMonthUrl(u);
+  const hasCur = list.some((x) => x.toLowerCase() === curUrl.toLowerCase());
+  return hasCur ? list : [...list, curUrl];
+}
+
+function isMutableMonth(url: string): boolean {
   const m = url.match(/(\d{4})\/(\d{2})$/);
   if (!m) return true;
+  const ym = parseInt(m[1], 10) * 12 + (parseInt(m[2], 10) - 1);
   const now = new Date();
-  return parseInt(m[1], 10) === now.getUTCFullYear() && parseInt(m[2], 10) === now.getUTCMonth() + 1;
+  const curYm = now.getUTCFullYear() * 12 + now.getUTCMonth();
+  // Keep both the current and immediately preceding UTC month mutable across month rollovers.
+  return ym >= curYm - 1;
 }
 
 /** Loads one monthly archive (`…/games/YYYY/MM`). */
 export async function fetchArchive(archiveUrl: string, force = false): Promise<RawGame[]> {
   const path = archiveUrl.replace(BASE, '');
-  return cached(`archive:${path.toLowerCase()}`, isCurrentMonth(archiveUrl) ? CURRENT_MONTH_TTL : null, async () => {
-    const raw = await getJson<{ games: RawGame[] }>(path);
-    return raw.games ?? [];
+  return cached(`archive:${path.toLowerCase()}`, isMutableMonth(archiveUrl) ? CURRENT_MONTH_TTL : null, async () => {
+    try {
+      const raw = await getJson<{ games: RawGame[] }>(path, { noCache: force });
+      return raw.games ?? [];
+    } catch (e) {
+      if (e instanceof ChessComError && e.status === 404 && isMutableMonth(archiveUrl)) {
+        return [];
+      }
+      throw e;
+    }
   }, force);
 }
 
@@ -230,21 +257,32 @@ export async function fetchRecentGames(
 ): Promise<{ games: StoredGame[]; archivesTotal: number; archivesLoaded: number }> {
   const list = await fetchArchiveList(username, force);
   const newestFirst = [...list].reverse();
-  const slice = newestFirst.slice(offset, offset + months);
+  let targetCount = months;
   const games: StoredGame[] = [];
-  let i = 0;
-  for (const url of slice) {
-    onProgress?.(i, slice.length);
-    const raw = await fetchArchive(url, force && isCurrentMonth(url));
+  let loaded = 0;
+  for (let idx = offset; idx < newestFirst.length && loaded < targetCount; idx++) {
+    const url = newestFirst[idx];
+    onProgress?.(loaded, targetCount);
+    const shouldForce = force && (idx < 2 || isMutableMonth(url));
+    const raw = await fetchArchive(url, shouldForce);
+    let addedThisMonth = 0;
     for (const g of raw) {
       const s = rawToStored(g);
-      if (s) games.push(s);
+      if (s) {
+        games.push(s);
+        addedThisMonth++;
+      }
     }
-    i++;
+    loaded++;
+    // Early in a new month (e.g. Jan 1) the current month archive has 0 or a handful of games;
+    // pull one extra archive so the initial view still includes ~2 full months of games.
+    if (offset === 0 && idx === 0 && addedThisMonth < 5 && targetCount === months && newestFirst.length > months) {
+      targetCount = months + 1;
+    }
   }
-  onProgress?.(slice.length, slice.length);
+  onProgress?.(loaded, loaded);
   games.sort((a, b) => (b.meta.endTime ?? 0) - (a.meta.endTime ?? 0));
-  return { games, archivesTotal: list.length, archivesLoaded: offset + slice.length };
+  return { games, archivesTotal: list.length, archivesLoaded: offset + loaded };
 }
 
 /** Result from a given user's perspective. */

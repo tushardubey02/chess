@@ -18,6 +18,7 @@ interface AppState {
   accountError: string | null;
   archivesTotal: number;
   archivesLoaded: number;
+  refreshInfo: { at: number; newCount: number } | null;
   connect: (username: string, force?: boolean) => Promise<void>;
   loadMoreGames: () => Promise<void>;
   disconnect: () => void;
@@ -44,6 +45,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [archivesTotal, setArchivesTotal] = useState(0);
   const [archivesLoaded, setArchivesLoaded] = useState(0);
+  const [refreshInfo, setRefreshInfo] = useState<{ at: number; newCount: number } | null>(null);
   const [analyses, setAnalyses] = useState<GameAnalysis[]>([]);
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
@@ -69,31 +71,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (name: string, force = false) => {
       const u = name.trim();
       if (!u) return;
+      const sameUser = username.toLowerCase() === u.toLowerCase();
       setLoadingAccount(true);
       setAccountError(null);
+      if (!sameUser) setRefreshInfo(null);
       try {
         const [p, s] = await Promise.all([fetchProfile(u, force), fetchStats(u, force)]);
         setProfile(p);
         setStats(s);
         setUsername(p.username);
         updateSettings({ lastUsername: p.username });
-        setGames([]);
+        if (!sameUser) setGames([]);
         setLoadingGames(true);
         const res = await fetchRecentGames(p.username, 2, 0, (loaded, total) => setGamesProgress({ loaded, total }), force);
-        setGames(res.games);
+        setGames((prev) => {
+          if (!sameUser || prev.length === 0) {
+            if (force) setRefreshInfo({ at: Date.now(), newCount: res.games.length });
+            return res.games;
+          }
+          const prevIds = new Set(prev.map((g) => g.meta.id));
+          const newCount = res.games.filter((g) => !prevIds.has(g.meta.id)).length;
+          if (force) setRefreshInfo({ at: Date.now(), newCount });
+          const freshIds = new Set(res.games.map((g) => g.meta.id));
+          return [...res.games, ...prev.filter((g) => !freshIds.has(g.meta.id))].sort((a, b) => (b.meta.endTime ?? 0) - (a.meta.endTime ?? 0));
+        });
         setArchivesTotal(res.archivesTotal);
-        setArchivesLoaded(res.archivesLoaded);
+        setArchivesLoaded((prevLoaded) => (sameUser ? Math.max(prevLoaded, res.archivesLoaded) : res.archivesLoaded));
       } catch (e) {
         setAccountError((e as Error).message);
-        setProfile(null);
-        setStats(null);
+        if (!sameUser) {
+          setProfile(null);
+          setStats(null);
+        }
       } finally {
         setLoadingAccount(false);
         setLoadingGames(false);
         setGamesProgress(null);
       }
     },
-    [updateSettings],
+    [updateSettings, username],
   );
 
   const loadMoreGames = useCallback(async () => {
@@ -121,6 +137,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setGames([]);
     setArchivesLoaded(0);
     setArchivesTotal(0);
+    setRefreshInfo(null);
     updateSettings({ lastUsername: '' });
   }, [updateSettings]);
 
@@ -168,6 +185,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     accountError,
     archivesTotal,
     archivesLoaded,
+    refreshInfo,
     connect,
     loadMoreGames,
     disconnect,
